@@ -1,0 +1,26 @@
+{
+  "target": "http://127.0.0.1:18082",
+  "concurrency": 100,
+  "total_requests": 300,
+  "duration_s": 7.74,
+  "rps": 38.75,
+  "error_rate": 0.0,
+  "status_codes": {
+    "200": 300
+  },
+  "latency_ms": {
+    "min": 219.9,
+    "avg": 2082.4,
+    "p50": 1286.7,
+    "p90": 5483.2,
+    "p95": 5882.2,
+    "p99": 6356.8,
+    "max": 7404.1
+  },
+  "total_cost_usd": 0.01023,
+  "slo": {
+    "p95_ms": 500,
+    "error_rate": 0.02,
+    "passed": false
+  }
+}

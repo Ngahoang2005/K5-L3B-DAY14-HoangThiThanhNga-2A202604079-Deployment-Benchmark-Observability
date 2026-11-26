@@ -2,11 +2,11 @@
 
 ## Status
 
-Platform selected: Render. Deployment is **pending**. The Blueprint is at `06-lab-complete/render.yaml`; create the Blueprint from the repository's `main` branch and set **Blueprint Path** to `06-lab-complete/render.yaml`. Render must be able to read the latest committed code, including `06-lab-complete/`.
+Platform selected: Render. The root path `/` returns `{"detail":"Not Found"}` because the API has no home-page route. Re-checked on 2026-11-26: `GET /health` → 200 `{"status":"ok"}`, `GET /ready` → 200 `{"ready":true}`, `POST /ask` without a key (or with a wrong key) → 401 `{"detail":"Invalid or missing API key"}`. `POST /ask` with the Render-generated key → 200 with a mock answer. All four smoke tests pass. The Blueprint is at `06-lab-complete/render.yaml`; it uses the repository's `main` branch and **Blueprint Path** `06-lab-complete/render.yaml`.
 
 ## Public URL
 
-Pending deployment. Copy the service's public `https://...onrender.com` URL here after Render finishes provisioning.
+https://day14-production-agent-zv3o.onrender.com
 
 ## Resources and configuration
 
@@ -22,24 +22,45 @@ Pending deployment. Copy the service's public `https://...onrender.com` URL here
 2. In the Render Dashboard choose **New → Blueprint**, connect this GitHub repository, select branch `main`, and set **Blueprint Path** to `06-lab-complete/render.yaml`.
 3. Review that it will create one web service and one Key Value service in Singapore. Deploy the Blueprint and wait for both services to become ready.
 4. Open the web service, copy its public URL, and confirm its deploy logs show a successful start. Render generates `AGENT_API_KEY`; do not put that value in Git.
-5. Run the smoke tests below. Save real outputs/screenshots and replace the pending status and URL above.
+5. Run the remaining `/ask` auth smoke tests below. Save real outputs/screenshots after both responses are confirmed.
 
 ## Smoke tests
 
 After deployment, set `BASE` to the Render service URL. In PowerShell, set `AGENT_API_KEY` to the value shown in the Render dashboard without printing it, then run:
 
 ```powershell
-$BASE = "https://<your-service>.onrender.com"
+$BASE = "https://day14-production-agent-zv3o.onrender.com"
 $secureKey = Read-Host "Paste AGENT_API_KEY from Render" -AsSecureString
 $env:AGENT_API_KEY = [System.Net.NetworkCredential]::new("", $secureKey).Password
-curl.exe -sS -o NUL -w "%{http_code}`n" "$BASE/health"   # expect 200
-curl.exe -sS -o NUL -w "%{http_code}`n" "$BASE/ready"    # expect 200
-curl.exe -sS -o NUL -w "%{http_code}`n" -X POST "$BASE/ask" -H "Content-Type: application/json" --data-raw '{"question":"Hello"}' # expect 401
-curl.exe -sS -o NUL -w "%{http_code}`n" -X POST "$BASE/ask" -H "X-API-Key: $env:AGENT_API_KEY" -H "Content-Type: application/json" --data-raw '{"question":"Hello"}' # expect 200
+$body = @{ question = "Hello" } | ConvertTo-Json -Compress
+
+# No API key: expect HTTP 401
+try {
+  Invoke-RestMethod -Method Post -Uri "$BASE/ask" -ContentType "application/json" -Body $body
+} catch {
+  "No-key status: $([int]$_.Exception.Response.StatusCode)"
+}
+
+# Authenticated: expect HTTP 200 and a JSON answer
+$headers = @{ "X-API-Key" = $env:AGENT_API_KEY }
+Invoke-RestMethod -Method Post -Uri "$BASE/ask" -Headers $headers -ContentType "application/json" -Body $body
 ```
 
-Replace the placeholder URL and record the actual four HTTP status codes after running the commands. Do not record the API key.
+### Results
+
+| Request | Expected | Actual |
+|---|---|---|
+| `GET /health` | 200 | 200 `{"status":"ok"}` |
+| `GET /ready` | 200 | 200 `{"ready":true}` |
+| `POST /ask` without key | 401 | 401 `{"detail":"Invalid or missing API key"}` |
+| `POST /ask` with key | 200 | 200 `{"question":"Hello","answer":"Agent đang hoạt động tốt! (mock response) ..."}` |
+
+The earlier 422/400 responses were caused by PowerShell sending malformed JSON with `curl.exe`; `Invoke-RestMethod` with `ConvertTo-Json` (above) sends a valid body. Git Bash equivalent: `curl -X POST "$BASE/ask" -H "X-API-Key: $AGENT_API_KEY" -H "Content-Type: application/json" -d '{"question":"Hello"}'`.
 
 ## Evidence
 
-Save screenshots of the successful Render deployment and the four smoke-test status codes in `screenshots/`. No screenshots are included yet because deployment has not happened.
+- [Service running](screenshots/running.png) — `/health` on the public URL in the browser.
+- [Deployment dashboard](screenshots/dashboard.png) — Render service page showing Live.
+- [Test results](screenshots/test.png) — the four smoke-test status codes.
+
+No API key is visible in any screenshot.

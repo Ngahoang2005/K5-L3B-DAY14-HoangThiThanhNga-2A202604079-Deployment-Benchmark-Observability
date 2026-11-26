@@ -126,7 +126,7 @@ Phần dấu tiếng Việt trong answer hiển thị sai encoding ở PowerShel
 
 ### Exercise 3.1/3.2 — Render deployment
 
-Đã chọn Render. Blueprint dùng `06-lab-complete/render.yaml`: service web chạy Docker từ `06-lab-complete/`, tạo `AGENT_API_KEY` ngẫu nhiên, tạo Redis và nối `REDIS_URL` vào agent. `ENVIRONMENT=production`; `/health` là health check của Render. **Chưa triển khai lên tài khoản Render**, nên chưa có URL public hay kết quả kiểm tra endpoint; không ghi key thật vào repo. Sau khi deploy, bổ sung URL và các mã HTTP thực tế vào [DEPLOYMENT.md](DEPLOYMENT.md), rồi chụp ảnh dashboard/kiểm tra vào `screenshots/`.
+Đã chọn Render. Blueprint dùng `06-lab-complete/render.yaml`: service web chạy Docker từ `06-lab-complete/`, tạo `AGENT_API_KEY` ngẫu nhiên, tạo Redis và nối `REDIS_URL` vào agent. URL public là `https://day14-production-agent-zv3o.onrender.com`. Người học xác nhận `/health` trả 200 với `status: ok`, `/ready` trả 200 với `ready: true`; trang gốc `/` trả `{"detail":"Not Found"}` vì API không khai báo route trang chủ. Kiểm tra lại ngày 2026-11-26 từ máy local: `GET /health` → 200 `{"status":"ok"}`, `GET /ready` → 200 `{"ready":true}`, `POST /ask` không có key hoặc key sai → 401 `{"detail":"Invalid or missing API key"}`. Lần thử trước đó nhận 422/400 là do PowerShell gửi JSON sai định dạng, không phải lỗi app. `POST /ask` với key do Render sinh ra → 200 kèm câu trả lời mock; cả 4 lệnh tự kiểm tra đều đúng. Chi tiết ở [DEPLOYMENT.md](DEPLOYMENT.md). Không lưu API key trong repo.
 
 ### So sánh `railway.toml` và `render.yaml`
 
@@ -224,6 +224,37 @@ Session history preserved across all instances via Redis!
 
 Health asks “is the process alive?”; readiness asks “should traffic be sent here?”. Nginx distributes traffic, while conversation state belongs in shared Redis so every instance can serve the same session.
 
+## Part 6 — Production-ready agent (`06-lab-complete/`)
+
+Chạy `python check_production_ready.py` (bản đầy đủ, có Docker 28.0.1) trên Windows, dùng virtualenv `.venv` đã cài `06-lab-complete/requirements.txt`. Lần chạy bằng Python hệ thống trước đó báo 4/12 chỉ vì môi trường thiếu package `redis` (`ModuleNotFoundError`), không phải lỗi code.
+
+```text
+  📋 Checklist Deliverable
+     ✅ Dockerfile (multi-stage, < 500 MB)
+     ✅ docker-compose.yml (agent + redis)
+     ✅ .dockerignore
+     ✅ Health check endpoint (GET /health)
+     ✅ Readiness endpoint (GET /ready)
+     ✅ API Key authentication
+     ✅ Rate limiting
+     ✅ Cost guard
+     ✅ Config từ environment variables
+     ✅ Structured logging
+     ⚠️  Graceful shutdown
+     ✅ Public URL ready (Railway / Render config)
+----------------------------------------------------------------
+  Result: 11/12 tiêu chí đạt · 41/41 checks passed
+  ⚠️  Chưa kiểm tra được: Graceful shutdown
+```
+
+Image Docker 56 MB. Mục 11 là ⚠️ (chưa kiểm tra được), không phải ❌: script ghi "Windows không gửi được SIGTERM" nên bỏ qua bài SIGTERM lúc chạy local. Hai check còn lại của mục 11 đều đạt: code xử lý SIGTERM/lifespan, và `docker stop` tắt êm (exit code 0, 1.5 s). Chạy script trên Linux/macOS sẽ kiểm tra được phần SIGTERM local.
+
+## Part 7 — Benchmark & Observability (CP7–CP8)
+
+CP7 đã tạo đủ 7 load-test JSON và 3 eval JSON trong `06-lab-complete/benchmark-observability/develop/reports/`. Agent v2 đạt 91.3% (21/23) trước khi sửa knowledge base; sau khi bổ sung câu trả lời cho `security-02` (JWT) và `scaling-03` (Kubernetes HPA), đạt 100% (23/23), không regression, quality gate PASS. Báo cáo và số liệu chi tiết nằm trong [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md).
+
+CP8 đã hoàn tất sau khi Docker Desktop khởi động được. Sửa `production/Dockerfile` (thêm `PYTHONUSERBASE`) vì agent không tìm thấy `uvicorn`. Benchmark scaling 100 user × 2 phút: 1 instance p95 820 ms, 3 instance p95 370 ms, RPS ~58 ở cả hai (tải bị giới hạn bởi think time), p99 ~1700 ms do LLM chậm. Các thí nghiệm phá hệ thống: A error rate → alert sau 91 s, B slow → 145 s, C model large → 150 s, D pause agent → 44 s, E v1 → không alert. Có 2 alert firing cùng lúc, trace chậm và trace lỗi trong Jaeger. JSON ở `reports/`, CSV ở `benchmark-results/`, ảnh ở `screenshots/`; chi tiết trong [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md).
+
 ### AI log
 
 - **Hỏi:** Nhờ đọc và điền 5 vấn đề của Checkpoint 1 từ `develop/app.py`.
@@ -249,7 +280,11 @@ Health asks “is the process alive?”; readiness asks “should traffic be sen
 - **Tôi tự sửa và tự kiểm tra:** Đã gọi health/ready, chạy stack 3 agent + Redis + Nginx, chạy test stateless với UTF-8, xác nhận 5 request đi qua 3 instance và history có 10 message. Đã xem log shutdown sạch rồi dọn stack bằng Compose.
 - **Hỏi:** Nhờ làm CP6 — Cloud Deployment với Render.
 - **Nhận:** Đối chiếu hướng dẫn CP6, cấu hình Render Blueprint, yêu cầu Redis, bài tự kiểm tra HTTP và mẫu `DEPLOYMENT.md`; so sánh Render/Railway và tóm tắt pipeline Cloud Run.
-- **Tôi tự sửa và tự kiểm tra:** Đã ghi phần giải thích vào đây và chuẩn bị file triển khai. Chưa kết nối/deploy Blueprint trên tài khoản Render, nên chưa có URL public, mã HTTP thật hay ảnh chụp; sẽ tự thêm sau khi triển khai.
-- **Hỏi:** Nhờ làm tiếp CP4 — Scaling & Reliability.
-- **Nhận:** Đọc phần health/readiness, graceful shutdown, Redis-backed sessions, Compose và script multi-instance.
-- **Tôi tự sửa và tự kiểm tra:** Đã gọi health/ready, chạy stack 3 agent + Redis + Nginx, chạy test stateless với UTF-8, xác nhận 5 request đi qua 3 instance và history có 10 message, rồi dọn stack bằng Compose.
+- **Tôi tự sửa và tự kiểm tra:** Đã ghi phần giải thích vào đây và chuẩn bị file triển khai. Tại thời điểm ghi câu trả lời ban đầu chưa có URL hoặc mã HTTP; URL được bổ sung sau khi người học triển khai.
+- **Bổ sung CP6:** Người học cung cấp URL Render `https://day14-production-agent-zv3o.onrender.com`. Sau đó đã kiểm tra lại: `/health` 200, `/ready` 200, `/ask` không key → 401, `/ask` có key → 200. Lần đầu tự chạy ra `0` vì `Read-Host -AsSecureString` trên PowerShell 5.1 không nhận Ctrl+V, key bị thay bằng ký tự điều khiển nên request không được gửi.
+- **Hỏi:** Nhờ làm CP7 và CP8.
+- **Nhận:** Chạy load benchmark và eval; tìm hai câu v2 sai, thêm kiến thức tương ứng vào mock knowledge base; thử khởi động Docker Desktop cho observability stack.
+- **Tôi tự sửa và tự kiểm tra:** Đã chạy 4 mức concurrency và 3 mức slow-rate, eval v1/v2/fixed; quality gate cuối đạt 23/23. Lúc đầu Docker engine không khởi động được nên CP8 chưa có runtime evidence.
+- **Hỏi:** Nhờ kiểm tra lỗi còn lại và hoàn thiện bài nộp.
+- **Nhận:** Khởi động Docker Desktop; tìm và sửa lỗi `ModuleNotFoundError: uvicorn` trong `production/Dockerfile`; chạy Locust scaling 1 vs 3 instance, 5 thí nghiệm phá hệ thống có đo thời gian tới alert, chụp Grafana/Jaeger/Prometheus; chạy lại `check_production_ready.py` trong `.venv`; kiểm tra lại URL Render.
+- **Tôi tự sửa và tự kiểm tra:** Cần tự đối chiếu số trong `BENCHMARK_REPORT.md` với CSV/JSON, đã lấy key trong dashboard Render để gọi `/ask` có key (không ghi key vào repo).
