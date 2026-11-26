@@ -3,8 +3,8 @@
 ## Part 7 — Benchmark & Observability (captured 2026-11-26)
 
 - `grafana-dashboard.png` — Grafana "Day 14 — AI Agent Overview" under Locust load (30 users).
-- `jaeger-slow-trace.png` — slow trace (1.8 s, LLM span 1.7 s) during `MOCK_SLOW_RATE=0.3`.
-- `jaeger-error-trace.png` — failed trace (503 from mock LLM) during `MOCK_ERROR_RATE=0.2`.
+- `jaeger-slow-trace.png` — slowest trace `84ab0905…` (1725 ms total, LLM span 1654.7 ms).
+- `jaeger-error-trace.png` — failed trace `e2dc9513…` (503) with the `exception` event expanded.
 - `prometheus-alert-firing.png` — `AgentHighErrorRate` and `LLMCostBurnRateHigh` firing together.
 
 ## Part 3 / 6 — Render deployment

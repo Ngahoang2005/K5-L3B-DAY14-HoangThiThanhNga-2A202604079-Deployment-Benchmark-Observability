@@ -69,9 +69,11 @@ Sửa lỗi khởi động: agent ban đầu restart liên tục với `ModuleNo
 ### 4.1 Screenshot
 
 - [x] Grafana dashboard khi có tải (Locust 30 user): [screenshots/grafana-dashboard.png](screenshots/grafana-dashboard.png)
-- [x] Trace chậm trong Jaeger: [screenshots/jaeger-slow-trace.png](screenshots/jaeger-slow-trace.png)
-- [x] Trace lỗi trong Jaeger: [screenshots/jaeger-error-trace.png](screenshots/jaeger-error-trace.png)
+- [x] Trace chậm trong Jaeger (mở sẵn span `chat mock-llm-small`): [screenshots/jaeger-slow-trace.png](screenshots/jaeger-slow-trace.png)
+- [x] Trace lỗi trong Jaeger (thấy event `exception`): [screenshots/jaeger-error-trace.png](screenshots/jaeger-error-trace.png)
 - [x] Prometheus Alerts có 2 alert firing (`AgentHighErrorRate`, `LLMCostBurnRateHigh`): [screenshots/prometheus-alert-firing.png](screenshots/prometheus-alert-firing.png)
+
+**Đọc dashboard** (ảnh `grafana-dashboard.png`, 30 user, agent v2, 2 instance): Traffic 7.1 req/s, Error rate 1.31% (lỗi 503 ngẫu nhiên của mock LLM, dưới ngưỡng alert 5%), Latency p95 297.82 ms (dưới SLO 1 s của alert), Instances up = 2. Panel "Requests/s theo instance" có 2 đường gần trùng nhau, tức Nginx chia đều tải cho 2 instance; bảng "Phiên bản đang chạy" ghi `mock-llm-small`, `v2`, 2 instance.
 
 ### 4.2 Thí nghiệm phá hệ thống
 
@@ -91,8 +93,39 @@ Thí nghiệm E thay đổi chất lượng câu trả lời chứ không làm l
 
 ### 4.3 Debug bằng trace
 
-- **Trace chậm** (`4948f7150c4d1fdd654a66e02872d5e7`, thí nghiệm B): `POST /ask` 1.8 s → `agent.run` 1.7 s, trong đó `agent.retrieve_context` 17.1 ms và span `chat mock-llm-small` 1.7 s. Thời gian nằm gần hết ở lời gọi LLM, không phải ở retrieval hay code agent.
-- **Trace lỗi** (`a3e292f5d1f5d6d282cede1ad2bf02b2`, thí nghiệm A): `POST /ask` trả 503 sau 129 ms; span `chat mock-llm-small` (98.7 ms) mang dấu lỗi, khớp dòng log `llm_error` "Upstream LLM error: 503 Service Unavailable (mock)". `trace_id` được lấy từ log JSON rồi dán vào Jaeger.
+Hai trace dưới đây lấy từ lần chạy lại stack (project `k5-day14-observability`, Locust 30 user, cấu hình mặc định). `trace_id` được tìm trong log JSON của agent (`docker compose -p k5-day14-observability logs agent`) rồi mở trong Jaeger.
+
+**Trace chậm nhất**
+
+- `trace_id`: `84ab0905ae6d4836084fac84de39ed08`
+- Tổng thời gian: 1725.4 ms (Jaeger hiển thị 1.7 s)
+- Span chiếm nhiều thời gian nhất: `chat mock-llm-small` — 1654.7 ms, ≈ 95.9% tổng thời gian. `agent.retrieve_context` chỉ 26.7 ms. Request chậm vì lời gọi LLM, không phải do code agent.
+- Dòng log tương ứng:
+
+```json
+{"ts": "2026-11-26T15:14:17.889374+00:00", "level": "INFO", "service": "observable-agent", "instance": "5dac363f8283", "event": "llm_call", "trace_id": "84ab0905ae6d4836084fac84de39ed08", "span_id": "0d32f0acefa6c7b3", "request_id": "308f7721b5ca", "model": "mock-llm-small", "agent_version": "v2", "input_tokens": 74, "output_tokens": 37, "cost_usd": 3.3e-05, "llm_ms": 1654.7}
+{"ts": "2026-11-26T15:14:17.890016+00:00", "level": "INFO", "service": "observable-agent", "instance": "5dac363f8283", "event": "http_request", "trace_id": "84ab0905ae6d4836084fac84de39ed08", "span_id": "0d32f0acefa6c7b3", "request_id": "308f7721b5ca", "method": "POST", "route": "/ask", "status": 200, "ms": 1725.4}
+```
+
+**Trace lỗi**
+
+- `trace_id`: `e2dc951306f57041181ec05b82551cc1` — `POST /ask` trả 503 sau 117.1 ms (Jaeger: 118 ms).
+- Span `chat mock-llm-small` (95.3 ms) có `error.type = upstream_unavailable` và event `exception` với `exception.message = Upstream LLM error: 503 Service Unavailable (mock)`.
+- Dòng log tương ứng:
+
+```json
+{"ts": "2026-11-26T15:14:20.957273+00:00", "level": "INFO", "service": "observable-agent", "instance": "2b0bdb719387", "event": "llm_error", "trace_id": "e2dc951306f57041181ec05b82551cc1", "span_id": "da4017ab8abfa895", "request_id": "24c8bbdc1f66", "error": "Upstream LLM error: 503 Service Unavailable (mock)"}
+{"ts": "2026-11-26T15:14:20.957882+00:00", "level": "INFO", "service": "observable-agent", "instance": "2b0bdb719387", "event": "http_request", "trace_id": "e2dc951306f57041181ec05b82551cc1", "span_id": "da4017ab8abfa895", "request_id": "24c8bbdc1f66", "method": "POST", "route": "/ask", "status": 503, "ms": 117.1}
+```
+
+### 4.4 Trả lời Exercise 7.4
+
+Số đo từ Prometheus trong lúc chạy 30 user (cửa sổ 5 phút):
+
+- **Khoảng cách avg ↔ p95:** avg `/ask` 238.5 ms, p95 295.8 ms, nhưng p99 khoảng 1.7 s. Khoảng 97% request mất ~200 ms, còn ~3% bị LLM chậm (`MOCK_SLOW_RATE=0.03`) mất ~1.7 s. Nhóm chậm nhỏ nên avg chỉ tăng vài chục ms, và p95 vẫn thấp vì nhóm chậm chưa tới 5%; p99 mới lộ ra tail. Vì vậy SLO và alert đặt theo percentile, không theo average.
+- **Input token > output token:** tokens/s đo được: input 889.3, output 473.3 (≈ 1.9 lần). Agent v2 làm RAG: prompt gửi LLM gồm câu hỏi cộng tài liệu retrieve được, nên dài hơn câu trả lời. Thí nghiệm E xác nhận: chuyển sang v1 (không có context) thì input tokens/s giảm khoảng một nửa.
+- **Vì sao `/metrics` bị chặn ở Nginx:** `curl localhost:8080/metrics` trả 404 vì `nginx.conf` có `location = /metrics` chặn đường này. Metrics để Prometheus scrape trực tiếp từng instance trong mạng Docker nội bộ (`agent:8000`). Nếu public ra ngoài sẽ lộ thông tin nội bộ (route, tải, chi phí, model, version). Ngoài ra, qua load balancer mỗi lần scrape sẽ rơi vào một instance ngẫu nhiên, làm số liệu nhảy lung tung.
+- **Label `route` dùng template:** middleware dùng `route.path` (`/ask`) thay vì URL thật để số label cố định. URL thật có path/query khác nhau sẽ sinh vô số time series (high cardinality), làm Prometheus tốn bộ nhớ và query chậm.
 
 ## 5. Benchmark scaling (production, Locust headless, 100 users, 2 phút)
 
